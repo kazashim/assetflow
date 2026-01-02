@@ -1,0 +1,64 @@
+{
+    "name": "assetflow/asset-flow",
+    "description": "A comprehensive CodeIgniter 4 library for managing UI framework assets with support for multiple adapters, caching, minification, and theming.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "codeigniter",
+        "codeigniter4",
+        "assets",
+        "ui",
+        "framework",
+        "bootstrap",
+        "tailwind",
+        "css",
+        "javascript",
+        "frontend",
+        "adapter",
+        "theming"
+    ],
+    "homepage": "https://github.com/kazashim/assetflow",
+    "support": {
+        "issues": "https://github.com/kazashim/assetflow/issues",
+        "forum": "https://github.com/kazashim/assetflow/discussions",
+        "source": "https://github.com/kazashim/assetflow"
+    },
+    "authors": [
+        {
+            "name": "Kazashim Kuzasuwat",
+            "email": "kazashimkuzasuwat@gmail.com",
+            "role": "Author"
+        }
+    ],
+    "require": {
+        "php": "^7.4 || ^8.0",
+        "codeigniter4/framework": "^4.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^9.0 || ^10.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\Libraries\\AssetFlow\\": "app/Libraries/AssetFlow/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\": "tests/"
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "config": {
+        "sort-packages": true,
+        "optimize-autoloader": true
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "1.0-dev"
+        }
+    }
+}
