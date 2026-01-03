@@ -9,15 +9,21 @@ use App\Libraries\AssetFlow\Adapters\Materialize;
 use App\Libraries\AssetFlow\Adapters\RetroNES;
 use App\Libraries\AssetFlow\Adapters\GlassUi;
 use App\Libraries\AssetFlow\Adapters\CyberPunk;
+use App\Libraries\AssetFlow\Adapters\ComponentBridge;
 use App\Libraries\AssetFlow\Interfaces\UiAdapterInterface;
 use App\Libraries\AssetFlow\Drivers\Minifier;
 use App\Libraries\AssetFlow\Drivers\Cacher;
+use App\Libraries\AssetFlow\Drivers\AssetBundler;
+use App\Libraries\AssetFlow\Drivers\ImageOptimizer;
+use App\Libraries\AssetFlow\Drivers\CriticalCssLoader;
+use App\Libraries\AssetFlow\Drivers\SecurityHeaders;
 
 /**
- * AssetManager - Main class for UI asset management
+ * AssetManager - Main class for UI asset management with advanced features
  *
  * A comprehensive CodeIgniter 4 library for managing UI framework assets
- * with support for multiple adapters, caching, minification, and theming.
+ * with support for multiple adapters, caching, minification, theming,
+ * asset bundling, image optimization, critical CSS, and security headers.
  */
 class AssetManager
 {
@@ -36,6 +42,15 @@ class AssetManager
         'auto_initialize' => true,
         'theme' => [],
         'version' => null,
+        // Advanced features
+        'bundling_enabled' => false,
+        'bundles' => [],
+        'image_optimization' => true,
+        'critical_css' => false,
+        'security_headers' => false,
+        'component_bridge' => false,
+        'framework' => 'vue',
+        'framework_version' => '3',
     ];
 
     /**
@@ -49,33 +64,25 @@ class AssetManager
     private array $adapters = [];
 
     /**
-     * Minifier driver
+     * Driver instances
      */
     private ?Minifier $minifier = null;
-
-    /**
-     * Cache driver
-     */
     private ?Cacher $cacher = null;
+    private ?AssetBundler $bundler = null;
+    private ?ImageOptimizer $imageOptimizer = null;
+    private ?CriticalCssLoader $criticalCss = null;
+    private ?SecurityHeaders $securityHeaders = null;
 
     /**
-     * Head assets rendered HTML
+     * Rendered output cache
      */
     private ?string $headAssets = null;
-
-    /**
-     * Script assets rendered HTML
-     */
     private ?string $scriptAssets = null;
 
     /**
-     * Registered additional CSS assets
+     * Additional assets
      */
     private array $additionalCss = [];
-
-    /**
-     * Registered additional JS assets
-     */
     private array $additionalJs = [];
 
     /**
@@ -95,7 +102,7 @@ class AssetManager
     }
 
     /**
-     * Initialize drivers (minifier and cacher)
+     * Initialize all driver instances
      *
      * @return void
      */
@@ -111,10 +118,44 @@ class AssetManager
             'enabled' => $this->config['cache_enabled'],
             'ttl' => $this->config['cache_ttl'],
         ]);
+
+        // Initialize advanced drivers
+        if ($this->config['bundling_enabled']) {
+            $this->bundler = new AssetBundler($this->config['bundles'], [
+                'minify_css' => $this->config['minify_css'],
+                'minify_js' => $this->config['minify_js'],
+                'environment' => $this->config['environment'],
+                'output_dir' => 'public/assets/dist',
+                'manifest_path' => 'public/assets/dist/manifest.json',
+            ]);
+        }
+
+        if ($this->config['image_optimization']) {
+            $this->imageOptimizer = new ImageOptimizer([
+                'enabled' => $this->config['environment'] === 'production',
+                'lazy_loading' => true,
+                'serve_webp' => $this->config['environment'] === 'production',
+            ]);
+        }
+
+        if ($this->config['critical_css']) {
+            $this->criticalCss = new CriticalCssLoader([
+                'enabled' => $this->config['environment'] === 'production',
+                'inline_enabled' => true,
+            ]);
+        }
+
+        if ($this->config['security_headers']) {
+            $this->securityHeaders = new SecurityHeaders([
+                'enabled' => true,
+                'csp_enabled' => $this->config['environment'] === 'production',
+                'generate_nonce' => $this->config['environment'] === 'production',
+            ]);
+        }
     }
 
     /**
-     * Register built-in adapters
+     * Register built-in adapters including advanced ones
      *
      * @return void
      */
@@ -128,11 +169,13 @@ class AssetManager
             'retrones' => new RetroNES(),
             'glassui' => new GlassUi(),
             'cyberpunk' => new CyberPunk(),
+            'components' => (new ComponentBridge())->setFramework($this->config['framework'])
+                                                   ->setVersion($this->config['framework_version']),
         ];
     }
 
     /**
-     * Initialize the current adapter based on configuration
+     * Initialize the current adapter
      *
      * @return self
      */
@@ -161,7 +204,6 @@ class AssetManager
             }
         }
 
-        // Clear cached assets
         $this->headAssets = null;
         $this->scriptAssets = null;
 
@@ -275,19 +317,6 @@ class AssetManager
             return $this->headAssets;
         }
 
-        // Try cache first
-        $cacheKey = $this->cacher->buildHtmlKey(
-            $this->config['default_adapter'],
-            $this->adapter?->getVersion() ?? 'default',
-            $this->config['theme'],
-            'head'
-        );
-
-        if ($this->config['cache_enabled'] && ($cached = $this->cacher->get($cacheKey))) {
-            $this->headAssets = $cached;
-            return $cached;
-        }
-
         $output = [];
 
         // Add meta tags
@@ -302,6 +331,11 @@ class AssetManager
             }
         }
 
+        // Add critical CSS if enabled
+        if ($this->criticalCss && $this->config['critical_css']) {
+            // Critical CSS is rendered separately via renderCriticalCss()
+        }
+
         // Add framework CSS
         if ($this->adapter) {
             $cdn = $this->config['prefer_cdn'];
@@ -309,6 +343,18 @@ class AssetManager
 
             foreach ($this->adapter->registerCss($minified, $cdn) as $cssUrl) {
                 $output[] = $this->generateCssLink($cssUrl);
+            }
+        }
+
+        // Add bundled CSS if enabled
+        if ($this->bundler && $this->config['bundling_enabled']) {
+            foreach ($this->config['bundles'] as $bundleName => $bundleConfig) {
+                if (($bundleConfig['type'] ?? 'css') === 'css') {
+                    $bundleUrl = $this->bundler->getBundleUrl($bundleName);
+                    if ($bundleUrl) {
+                        $output[] = $this->generateCssLink($bundleUrl);
+                    }
+                }
             }
         }
 
@@ -326,12 +372,6 @@ class AssetManager
         }
 
         $this->headAssets = implode("\n", $output) . "\n";
-
-        // Cache the result
-        if ($this->config['cache_enabled']) {
-            $this->cacher->set($cacheKey, $this->headAssets);
-        }
-
         return $this->headAssets;
     }
 
@@ -346,19 +386,6 @@ class AssetManager
             return $this->scriptAssets;
         }
 
-        // Try cache first
-        $cacheKey = $this->cacher->buildHtmlKey(
-            $this->config['default_adapter'],
-            $this->adapter?->getVersion() ?? 'default',
-            $this->config['theme'],
-            'scripts'
-        );
-
-        if ($this->config['cache_enabled'] && ($cached = $this->cacher->get($cacheKey))) {
-            $this->scriptAssets = $cached;
-            return $cached;
-        }
-
         $output = [];
 
         // Add framework JS
@@ -371,6 +398,18 @@ class AssetManager
             }
         }
 
+        // Add bundled JS if enabled
+        if ($this->bundler && $this->config['bundling_enabled']) {
+            foreach ($this->config['bundles'] as $bundleName => $bundleConfig) {
+                if (($bundleConfig['type'] ?? 'js') === 'js') {
+                    $bundleUrl = $this->bundler->getBundleUrl($bundleName);
+                    if ($bundleUrl) {
+                        $output[] = $this->generateJsScript($bundleUrl);
+                    }
+                }
+            }
+        }
+
         // Add additional JS
         foreach ($this->additionalJs as $js) {
             $output[] = $this->generateJsScript($js['path'], $js['attributes']);
@@ -380,7 +419,7 @@ class AssetManager
         if ($this->config['cdn_fallback'] && $this->adapter) {
             $fallback = $this->adapter->getCdnFallback(
                 $this->config['prefer_cdn'] ? '' : '/assets',
-                $this->adapter::GLOBAL_VAR
+                $this->adapter::GLOBAL_VAR ?? 'undefined'
             );
             if ($fallback) {
                 $output[] = $fallback;
@@ -396,13 +435,189 @@ class AssetManager
         }
 
         $this->scriptAssets = implode("\n", $output) . "\n";
+        return $this->scriptAssets;
+    }
 
-        // Cache the result
-        if ($this->config['cache_enabled']) {
-            $this->cacher->set($cacheKey, $this->scriptAssets);
+    /**
+     * Render critical CSS for FCP optimization
+     *
+     * @param string $cssPath Path to CSS file
+     * @param string $pageKey Page identifier
+     * @return string Critical CSS HTML
+     */
+    public function renderCriticalCss(string $cssPath, string $pageKey = 'default'): string
+    {
+        if (!$this->criticalCss) {
+            return '';
         }
 
-        return $this->scriptAssets;
+        return $this->criticalCss->renderCritical($cssPath, $pageKey);
+    }
+
+    /**
+     * Render preload links for critical assets
+     *
+     * @param array $assets Array of asset paths
+     * @return string Preload link HTML
+     */
+    public function renderPreloadLinks(array $assets): string
+    {
+        if (!$this->criticalCss) {
+            return '';
+        }
+
+        return $this->criticalCss->renderPreloadLinks($assets);
+    }
+
+    /**
+     * Apply security headers to response
+     *
+     * @return self
+     */
+    public function applySecurityHeaders(): self
+    {
+        if ($this->securityHeaders) {
+            $this->securityHeaders->generate();
+            $this->securityHeaders->applyToResponse();
+        }
+
+        return $this;
+    }
+
+    /**
+     * Get security nonce
+     *
+     * @return string|null
+     */
+    public function getSecurityNonce(): ?string
+    {
+        if (!$this->securityHeaders) {
+            return null;
+        }
+
+        return $this->securityHeaders->getNonce();
+    }
+
+    /**
+     * Add nonce to HTML content for inline scripts/styles
+     *
+     * @param string $html HTML content
+     * @return string HTML with nonce attributes
+     */
+    public function addNonceToTags(string $html): string
+    {
+        if (!$this->securityHeaders) {
+            return $html;
+        }
+
+        return $this->securityHeaders->addNonceToTags($html);
+    }
+
+    /**
+     * Render optimized image
+     *
+     * @param string $src Image source
+     * @param array $attributes HTML attributes
+     * @param array $options Optimization options
+     * @return string HTML img tag
+     */
+    public function renderImage(string $src, array $attributes = [], array $options = []): string
+    {
+        if (!$this->imageOptimizer) {
+            return '<img src="' . htmlspecialchars($src, ENT_QUOTES, 'UTF-8') . '">';
+        }
+
+        return $this->imageOptimizer->renderImage($src, $attributes, $options);
+    }
+
+    /**
+     * Render image with WebP support
+     *
+     * @param string $src Image source
+     * @param array $attributes HTML attributes
+     * @param array $options Optimization options
+     * @return string HTML picture element
+     */
+    public function renderImageWithWebP(string $src, array $attributes = [], array $options = []): string
+    {
+        if (!$this->imageOptimizer) {
+            return '<img src="' . htmlspecialchars($src, ENT_QUOTES, 'UTF-8') . '">';
+        }
+
+        return $this->imageOptimizer->renderWithWebP($src, $attributes, $options);
+    }
+
+    /**
+     * Build all asset bundles
+     *
+     * @param bool $forceRebuild Force rebuild
+     * @return array Build results
+     */
+    public function buildBundles(bool $forceRebuild = false): array
+    {
+        if (!$this->bundler) {
+            return [
+                'success' => false,
+                'error' => 'Bundling is not enabled',
+            ];
+        }
+
+        return $this->bundler->buildAll($forceRebuild);
+    }
+
+    /**
+     * Analyze bundle sizes
+     *
+     * @return array Analysis results
+     */
+    public function analyzeBundles(): array
+    {
+        if (!$this->bundler) {
+            return [
+                'success' => false,
+                'error' => 'Bundling is not enabled',
+            ];
+        }
+
+        return $this->bundler->analyze();
+    }
+
+    /**
+     * Render component using ComponentBridge
+     *
+     * @param string $name Component name
+     * @param array $props Component props
+     * @param array $options Render options
+     * @return string HTML
+     */
+    public function renderComponent(string $name, array $props = [], array $options = []): string
+    {
+        $componentBridge = $this->adapters['components'] ?? null;
+
+        if (!$componentBridge) {
+            return '';
+        }
+
+        return $componentBridge->renderComponent($name, $props, $options);
+    }
+
+    /**
+     * Register a component for the component bridge
+     *
+     * @param string $id Component ID
+     * @param string $template HTML template
+     * @param array $props Component props
+     * @return self
+     */
+    public function registerComponent(string $id, string $template, array $props = []): self
+    {
+        $componentBridge = $this->adapters['components'] ?? null;
+
+        if ($componentBridge) {
+            $componentBridge->registerComponent($id, $template, $props);
+        }
+
+        return $this;
     }
 
     /**
@@ -495,6 +710,54 @@ class AssetManager
     }
 
     /**
+     * Clear image optimization cache
+     *
+     * @return array List of deleted files
+     */
+    public function clearImageCache(): array
+    {
+        if (!$this->imageOptimizer) {
+            return [];
+        }
+
+        return $this->imageOptimizer->clearCache();
+    }
+
+    /**
+     * Clear critical CSS cache
+     *
+     * @return int Number of files deleted
+     */
+    public function clearCriticalCssCache(): int
+    {
+        if (!$this->criticalCss) {
+            return 0;
+        }
+
+        return $this->criticalCss->clearCache();
+    }
+
+    /**
+     * Get all cache statistics
+     *
+     * @return array Statistics
+     */
+    public function getCacheStats(): array
+    {
+        $stats = $this->cacher->getStats();
+
+        if ($this->imageOptimizer) {
+            $stats['image_cache'] = $this->imageOptimizer->getCacheStats();
+        }
+
+        if ($this->criticalCss) {
+            $stats['critical_css_cache'] = $this->criticalCss->getCacheStats();
+        }
+
+        return $stats;
+    }
+
+    /**
      * Get configuration
      *
      * @return array
@@ -514,16 +777,6 @@ class AssetManager
     {
         $this->config = array_merge($this->config, $config);
         return $this;
-    }
-
-    /**
-     * Get cache statistics
-     *
-     * @return array
-     */
-    public function getCacheStats(): array
-    {
-        return $this->cacher->getStats();
     }
 
     /**
@@ -610,22 +863,74 @@ class AssetManager
     }
 
     /**
-     * Get minifier instance
+     * Enable asset bundling
      *
-     * @return Minifier
+     * @param array $bundles Bundle configuration
+     * @return self
      */
-    public function getMinifier(): Minifier
+    public function enableBundling(array $bundles = []): self
     {
-        return $this->minifier;
+        $this->config['bundling_enabled'] = true;
+        if (!empty($bundles)) {
+            $this->config['bundles'] = $bundles;
+        }
+
+        $this->bundler = new AssetBundler($this->config['bundles'], [
+            'minify_css' => $this->config['minify_css'],
+            'minify_js' => $this->config['minify_js'],
+            'environment' => $this->config['environment'],
+        ]);
+
+        return $this;
     }
 
     /**
-     * Get cacher instance
+     * Enable critical CSS
      *
-     * @return Cacher
+     * @return self
      */
-    public function getCacher(): Cacher
+    public function enableCriticalCss(): self
     {
-        return $this->cacher;
+        $this->config['critical_css'] = true;
+        $this->criticalCss = new CriticalCssLoader([
+            'enabled' => true,
+            'inline_enabled' => true,
+        ]);
+        return $this;
+    }
+
+    /**
+     * Enable security headers
+     *
+     * @param array $policy CSP policy
+     * @return self
+     */
+    public function enableSecurityHeaders(array $policy = []): self
+    {
+        $this->config['security_headers'] = true;
+        $this->securityHeaders = new SecurityHeaders([
+            'enabled' => true,
+            'csp_enabled' => true,
+            'csp_policy' => $policy,
+            'generate_nonce' => $this->config['environment'] === 'production',
+        ]);
+        return $this;
+    }
+
+    /**
+     * Get driver instances
+     *
+     * @return array
+     */
+    public function getDrivers(): array
+    {
+        return [
+            'minifier' => $this->minifier,
+            'cacher' => $this->cacher,
+            'bundler' => $this->bundler,
+            'imageOptimizer' => $this->imageOptimizer,
+            'criticalCss' => $this->criticalCss,
+            'securityHeaders' => $this->securityHeaders,
+        ];
     }
 }
